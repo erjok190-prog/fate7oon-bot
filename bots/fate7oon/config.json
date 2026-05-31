@@ -1,0 +1,40 @@
+{
+    "ai": {
+        "provider": "openai",
+        "api_key": "",
+        "use_llm_fallback": true,
+        "cache_ttl": 60,
+        "min_interval": 3.0
+    },
+    "emulator": {
+        "type": "bluestacks",
+        "window_name": "",
+        "use_region": false,
+        "region": {
+            "left": 0,
+            "top": 0,
+            "width": 1920,
+            "height": 1080
+        }
+    },
+    "confidence": {
+        "general": 0.75,
+        "resources": 0.7,
+        "buttons": 0.8
+    },
+    "delays": {
+        "between_actions": 0.8,
+        "after_click": 0.5,
+        "long_wait": 3.0,
+        "loop_interval": 30.0
+    },
+    "tasks": {
+        "collect_resources": true,
+        "train_troops": true,
+        "attack_bosses": true,
+        "daily_events": true
+    },
+    "resources_gathering_cycle": 300,
+    "training_cycle": 600,
+    "attack_cycle": 900
+}

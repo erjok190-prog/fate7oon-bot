@@ -34,6 +34,7 @@ from pathlib import Path
 from threading import Event
 from database import Database
 from account_manager import AccountManager
+from ai_analyzer import AIAnalyzer
 
 # ======================== الإعدادات الأساسية ========================
 
@@ -74,6 +75,10 @@ class Fate7oonBot:
         self.current_session_id = None
         self.db_account = None
         self.account_manager = AccountManager(self.db)
+        self.ai = AIAnalyzer(
+            provider=self.config.get("ai", {}).get("provider", "openai"),
+            api_key=self.config.get("ai", {}).get("api_key", "")
+        )
 
     def set_account(self, account_id: int) -> bool:
         account = self.db.get_account(account_id)
@@ -91,6 +96,39 @@ class Fate7oonBot:
         if self.current_session_id:
             self.db.end_session(self.current_session_id, status, error)
             self.current_session_id = None
+
+    def smart_find(self, template_name, screenshot=None, confidence=None):
+        """Hybrid search: OpenCV first, then LLM fallback"""
+        pos = self.find_image(template_name, confidence)
+        if pos:
+            return pos
+        if self.ai.is_available:
+            if screenshot is None:
+                import pyautogui
+                screenshot = pyautogui.screenshot()
+            element = self.ai.find_element(screenshot, template_name)
+            if element:
+                center_x = element.x + element.width // 2
+                center_y = element.y + element.height // 2
+                log.info(f"LLM وجد '{template_name}' عند ({center_x}, {center_y})")
+                return (center_x, center_y)
+        return None
+
+    def analyze_and_act(self, screenshot=None):
+        """Analyze full screen with LLM and return action"""
+        if not self.ai.is_available:
+            return None
+        if screenshot is None:
+            import pyautogui
+            screenshot = pyautogui.screenshot()
+        analysis = self.ai.analyze_screen(screenshot)
+        desc = getattr(analysis, 'description', '')
+        log.info(f"تحليل LLM: {analysis.state} - {desc}")
+        for alert in analysis.alerts:
+            log.warning(f"تنبيه LLM: {alert}")
+        if hasattr(analysis, 'recommended_action') and analysis.recommended_action:
+            log.info(f"الإجراء المقترح: {analysis.recommended_action}")
+        return analysis
 
     # ---------- الإعدادات ----------
 
@@ -121,7 +159,14 @@ class Fate7oonBot:
             },
             "resources_gathering_cycle": 300,
             "training_cycle": 600,
-            "attack_cycle": 900
+            "attack_cycle": 900,
+            "ai": {
+                "provider": "openai",
+                "api_key": "",
+                "use_llm_fallback": True,
+                "cache_ttl": 60,
+                "min_interval": 3.0
+            }
         }
         if CONFIG_FILE.exists():
             try:
