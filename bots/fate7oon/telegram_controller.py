@@ -38,6 +38,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("telegram").setLevel(logging.WARNING)
 
 from fate7oon_bot import Fate7oonBot, BASE_DIR, CONFIG_FILE, LOGS_DIR, TEMPLATES_DIR, log
+from report_generator import ReportGenerator
 
 # ======================== إعدادات التليجرام ========================
 
@@ -77,6 +78,7 @@ class TelegramBot:
         self.application = None
         self.last_screen_path = None
         self._log_buffer = []
+        self.reporter = ReportGenerator(self.game.db)
 
     def is_authorized(self, chat_id):
         if ALLOW_ALL:
@@ -297,6 +299,7 @@ class TelegramBot:
             "/switch <id> - تبديل الحساب النشط\n"
             "/remove_account <id> - حذف حساب\n"
             "/cycle_all - تشغيل دورة لكل الحسابات\n"
+            "/report [daily|weekly|csv] - عرض تقرير\n"
             "/help - المساعدة"
         )
         await update.message.reply_text(help_text, parse_mode="Markdown")
@@ -376,6 +379,33 @@ class TelegramBot:
             lines.append(f"{icon} {name}: {status}")
         await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
+    async def cmd_report(self, update, context):
+        chat_id = update.effective_chat.id
+        if not self.is_authorized(chat_id):
+            await update.message.reply_text("⛔ مش مخول")
+            return
+        aid = self.game.current_account_id
+        if not aid:
+            await update.message.reply_text("❌ ما في حساب محدد. استخدم /switch أولاً")
+            return
+        report_type = context.args[0] if context.args else "daily"
+        if report_type == "daily":
+            msg = self.reporter.daily_report(aid)
+        elif report_type == "weekly":
+            msg = self.reporter.weekly_report(aid)
+        elif report_type == "csv":
+            from datetime import date
+            csv_data = self.reporter.export_csv(aid)
+            await update.message.reply_document(
+                io.BytesIO(csv_data.encode("utf-8")),
+                filename=f"report_{date.today().isoformat()}.csv",
+                caption="📊 تقرير CSV"
+            )
+            return
+        else:
+            msg = "استخدم: `/report daily|weekly|csv`"
+        await update.message.reply_text(msg, parse_mode="Markdown")
+
     async def handle_unauthorized(self, update, context):
         chat_id = update.effective_chat.id
         await update.message.reply_text(
@@ -410,6 +440,7 @@ class TelegramBot:
             ("switch", self.cmd_switch),
             ("remove_account", self.cmd_remove_account),
             ("cycle_all", self.cmd_cycle_all),
+            ("report", self.cmd_report),
         ]
 
         for cmd, handler in handlers:
