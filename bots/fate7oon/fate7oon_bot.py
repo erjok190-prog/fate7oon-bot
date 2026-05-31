@@ -35,6 +35,7 @@ from threading import Event
 from database import Database
 from account_manager import AccountManager
 from ai_analyzer import AIAnalyzer
+from vision import VisionEngine
 
 # ======================== الإعدادات الأساسية ========================
 
@@ -70,6 +71,7 @@ class Fate7oonBot:
         self.templates = self.load_templates()
         self.emulator_region = None
         self.setup_emulator_region()
+        self.vision = VisionEngine(TEMPLATES_DIR)
         self.db = Database()
         self.current_account_id = None
         self.current_session_id = None
@@ -166,6 +168,13 @@ class Fate7oonBot:
                 "use_llm_fallback": True,
                 "cache_ttl": 60,
                 "min_interval": 3.0
+            },
+            "vision": {
+                "use_enhanced": True,
+                "use_preprocess": True,
+                "multi_scale": True,
+                "feature_matching": True,
+                "scales": [0.8, 0.9, 1.0, 1.1, 1.2]
             }
         }
         if CONFIG_FILE.exists():
@@ -224,30 +233,60 @@ class Fate7oonBot:
 
     def find_image(self, template_name, confidence=None, region=None):
         if template_name not in self.templates:
-            log.warning(f"القالب '{template_name}' غير موجود")
-            return None
+            if template_name not in self.vision.templates:
+                log.warning(f"القالب '{template_name}' غير موجود")
+                return None
         if confidence is None:
             confidence = self.config["confidence"]["general"]
-        template = self.templates[template_name]
-        h, w = template.shape[:2]
 
         if region is None and self.emulator_region:
             region = self.emulator_region
 
         try:
+            import pyautogui
             screenshot = pyautogui.screenshot(region=region)
-            screenshot = cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGB2BGR)
-            result = cv2.matchTemplate(screenshot, template, cv2.TM_CCOEFF_NORMED)
-            _, max_val, _, max_loc = cv2.minMaxLoc(result)
-            if max_val >= confidence:
-                center_x = max_loc[0] + w // 2
-                center_y = max_loc[1] + h // 2
-                if region:
-                    center_x += region[0]
-                    center_y += region[1]
-                log.info(f"وجدت '{template_name}' (ثقة: {max_val:.2f}) عند ({center_x}, {center_y})")
-                return (center_x, center_y)
-            log.debug(f"لم أجد '{template_name}' (أفضل ثقة: {max_val:.2f})")
+            screenshot_np = cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGB2BGR)
+            h, w = screenshot_np.shape[:2]
+            if h == 0 or w == 0:
+                return None
+
+            # Tier 1: Original OpenCV template matching (fast)
+            if template_name in self.templates:
+                template = self.templates[template_name]
+                th, tw = template.shape[:2]
+                result = cv2.matchTemplate(screenshot_np, template, cv2.TM_CCOEFF_NORMED)
+                _, max_val, _, max_loc = cv2.minMaxLoc(result)
+                if max_val >= confidence:
+                    center_x = max_loc[0] + tw // 2
+                    center_y = max_loc[1] + th // 2
+                    if region:
+                        center_x += region[0]
+                        center_y += region[1]
+                    log.info(f"OpenCV وجد '{template_name}' (ثقة: {max_val:.2f})")
+                    return (center_x, center_y)
+
+            # Tier 2: Enhanced vision engine (multi-scale + features)
+            if self.config.get("vision", {}).get("use_enhanced", True):
+                pos = self.vision.find_best(template_name, screenshot_np, confidence=confidence * 0.85)
+                if pos:
+                    if region:
+                        pos = (pos[0] + region[0], pos[1] + region[1])
+                    log.info(f"Vision Engine وجد '{template_name}' عند ({pos[0]}, {pos[1]})")
+                    return pos
+
+            # Tier 3: LLM fallback
+            if self.config.get("ai", {}).get("use_llm_fallback", False) and self.ai.is_available:
+                element = self.ai.find_element(screenshot, template_name)
+                if element:
+                    center_x = element.x + element.width // 2
+                    center_y = element.y + element.height // 2
+                    if region:
+                        center_x += region[0]
+                        center_y += region[1]
+                    log.info(f"LLM وجد '{template_name}' عند ({center_x}, {center_y})")
+                    return (center_x, center_y)
+
+            log.debug(f"لم أجد '{template_name}'")
             return None
         except Exception as e:
             log.error(f"خطأ في البحث عن '{template_name}': {e}")
