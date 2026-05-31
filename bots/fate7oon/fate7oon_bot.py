@@ -33,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Event
 from database import Database
+from account_manager import AccountManager
 
 # ======================== الإعدادات الأساسية ========================
 
@@ -72,6 +73,7 @@ class Fate7oonBot:
         self.current_account_id = None
         self.current_session_id = None
         self.db_account = None
+        self.account_manager = AccountManager(self.db)
 
     def set_account(self, account_id: int) -> bool:
         account = self.db.get_account(account_id)
